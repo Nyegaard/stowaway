@@ -97,7 +97,7 @@ function exifFindings(t, out) {
       `A ${humanSize(thumbLen[0])} preview is stored inside the file. Some editors do not update it, so it can still show the picture before you cropped or blurred it.`, FIX_META));
   }
 }
-const str = (v) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e -￿]/g, '').trim() : '');
+const str = (v) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e\u00a0-\uffff]/g, '').trim() : '');
 const xp = (v) => (v instanceof Uint8Array ? utf16le(v).replace(/\0+$/, '').trim() : '');
 
 // ---- XMP (shared with PDF) -------------------------------------------------------------

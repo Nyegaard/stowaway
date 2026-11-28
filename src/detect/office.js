@@ -330,7 +330,7 @@ async function xlsx(zip, names, out) {
     try {
       const b = await zip.read(e);
       const name = utf16le(b.subarray(0, 64)).split('\0')[0].trim();
-      if (name && /^[\x20-\x7e -￿]+$/.test(name)) printers.push(name);
+      if (name && /^[\x20-\x7e\u00a0-\uffff]+$/.test(name)) printers.push(name);
     } catch { /* ignore */ }
   }
   if (printers.length) {

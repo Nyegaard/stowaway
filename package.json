@@ -1,0 +1,18 @@
+{
+  "name": "stowaway-scan",
+  "version": "0.1.0",
+  "description": "Find what is hiding in your files before you share them: tracked changes, hidden sheets, GPS in photos, usernames in paths, secrets.",
+  "type": "module",
+  "bin": { "stowaway": "src/cli.js" },
+  "main": "src/scan.js",
+  "exports": { ".": "./src/scan.js" },
+  "files": ["src", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "keywords": ["privacy", "metadata", "exif", "docx", "pdf", "xlsx", "pre-publish", "leak", "audit", "agents"],
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/Nyegaard/stowaway.git" },
+  "homepage": "https://github.com/Nyegaard/stowaway"
+}

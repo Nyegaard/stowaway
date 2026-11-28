@@ -9,7 +9,7 @@
   "files": ["src", "README.md", "LICENSE"],
   "engines": { "node": ">=18" },
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/scan.test.js"
   },
   "keywords": ["privacy", "metadata", "exif", "docx", "pdf", "xlsx", "pre-publish", "leak", "audit", "agents"],
   "license": "MIT",

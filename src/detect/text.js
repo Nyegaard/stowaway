@@ -1,5 +1,5 @@
 // Text-like files: credentials, personal paths, e-mail addresses, notebooks, source maps.
-import { clip, list, uniq, plural, mask, humanSize, latin1, finding as F } from '../util.js';
+import { pairs, clip, list, uniq, plural, mask, humanSize, latin1, finding as F } from '../util.js';
 
 const SECRETS = [
   ['Private key', /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/g],
@@ -18,7 +18,7 @@ const SECRETS = [
 ];
 const PLACEHOLDER = /^(?:pass(?:word)?|pwd|secret|token|user(?:name)?|xxx+|\*+|\.{3,}|change[-_]?me|example[\w-]*|(?:your|my|some|insert|replace|put)[-_][\w-]*|your\w*|<[^>]*>|\$\{?[\w.]*\}?|%\w+%|\{\{.*\}\}|null|none|true|false|undefined|redacted)$/i;
 const CONFIG_FILE = /(?:^|[\\/])\.env(?:\.[\w.-]+)?$|\.(?:ini|cfg|conf|config|toml|ya?ml|properties|json|tfvars|npmrc|pypirc)$/i;
-const ASSIGN = /(?:^|[\s"'{,;])([\w.-]*(?:password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key|client[_-]?secret)[\w.-]*)["']?\s*[:=]\s*["']?([^\s"',;#]{8,})/gim;
+const ASSIGN = /(?:^|[\s"'{,;])([\w.-]{0,100}(?:password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key|client[_-]?secret)[\w.-]{0,100})["']?\s*[:=]\s*["']?([^\s"',;#]{8,})/gim;
 
 const GENERIC_USERS = new Set(['public', 'default', 'shared', 'all users', 'user', 'username', 'name', 'me', 'you', 'yourname', 'your_name', 'your-name', 'administrator', 'admin', 'root', 'ubuntu', 'ec2-user', 'vagrant', 'node', 'vscode', 'codespace', 'circleci', 'travis', 'runner', 'runneradmin', 'builder', 'build', 'jenkins', 'git', 'www-data', 'app', 'docker', 'example', 'john', 'jane', 'johndoe', 'jdoe', 'foo', 'bar', 'test', 'dev', 'developer', 'linuxbrew', 'someone', 'somebody', 'x', 'xxx', 'me', 'usr', 'guest', 'pi', 'alice', 'bob']);
 const WIN_PATH = /\b[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+([^\\/:*?"<>|\r\n\t]{1,64}?)[\\/]/g;
@@ -26,7 +26,7 @@ const NIX_PATH = /(?<![\w.\-])\/(?:home|Users)\/([^/\s"'<>:\\]{1,64})\//g;
 const EMAIL = /\b[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.([A-Za-z]{2,24})\b/g;
 const NOT_TLD = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'css', 'js', 'ts', 'json', 'md', 'html', 'py', 'rb', 'go', 'rs', 'git', 'lock', 'service', 'local', 'internal']);
 const BORING_MAIL = /(^|[.@])(example\.(com|org|net)|users\.noreply\.github\.com|localhost|domain\.com|email\.com|test\.com|sentry\.io)$|^(noreply|no-reply|git|user|name|you|me|email|someone|username|your\.?name|actions|dependabot)@/i;
-const PRIVATE_HOST = /\b(?:(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}|[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:internal|corp|intranet|lan))\b(?![-\w])/gi;
+const PRIVATE_HOST = /\b(?:(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}|[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9-]{1,63}){0,8}\.(?:internal|corp|intranet|lan))\b(?![-\w])/gi;
 
 export function personalPaths(s) {
   const users = new Map();
@@ -107,7 +107,7 @@ export function scanText(name, s) {
   // --- structured text formats
   if (/\.ipynb$/i.test(name)) notebook(s, out);
   if (/\.map$/i.test(name) && s.includes('"sourcesContent"')) {
-    const n = (s.match(/"sources"\s*:\s*\[([^\]]*)\]/) || ['', ''])[1].split(',').filter(Boolean).length;
+    const n = (pairs(s, /"sources"\s*:\s*\[/g, ']').next().value?.inner ?? '').split(',').filter(Boolean).length;
     out.push(F('medium', 'web.source-map', 'Source map with the original source code',
       `This source map embeds the full, un-minified source of ${n ? plural(n, 'file') : 'your files'} (comments included).`,
       'Do not deploy .map files publicly unless you intend to publish the source; or build with sourcesContent disabled.'));

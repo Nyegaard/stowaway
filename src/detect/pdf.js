@@ -70,9 +70,12 @@ export async function scanPdf(b) {
 
   if (!encrypted) {
     const info = {};
+    let empty = 0;
     for (const m of text.matchAll(/\/(Author|Creator|Producer|Title|Subject|Keywords|Company|Manager|CreationDate|ModDate|LastModifiedBy)\s*(?=[(<])/g)) {
+      if (m[1] in info) continue;
       const v = pdfString(text, m.index + m[0].length).trim();
-      if (v && !(m[1] in info)) info[m[1]] = v;
+      if (v) info[m[1]] = v;
+      else if (++empty > 500) break;
     }
     const who = uniq([info.Author, info.LastModifiedBy, info.Company, info.Manager]);
     if (who.length) out.push(F('medium', 'pdf.author', 'Author or organisation in the PDF properties', list(who.map((w) => clip(w, 80))), FIX_PDF));

@@ -43,17 +43,49 @@ export function xmlDecode(s) {
     return ENT[e] ?? m;
   });
 }
-export const stripTags = (xml) => xmlDecode(xml.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+// ---- one pass over text that may have been made to be slow ----------------------------------
+// /<a>[\s\S]*?<\/a>/g looks harmless, but on a file of nothing but "<a>" it reads to the end of the
+// file once for every one of them.
+
+/** Every stretch from `open` (a string or a /g regex) to the next `close`, each character read once. */
+export function* pairs(s, open, close) {
+  let i = 0;
+  for (;;) {
+    let at, len;
+    if (typeof open === 'string') { at = s.indexOf(open, i); len = open.length; }
+    else { open.lastIndex = i; const m = open.exec(s); at = m ? m.index : -1; len = m ? m[0].length : 0; }
+    if (at < 0) return;
+    const e = s.indexOf(close, at + len);
+    if (e < 0) return; // nothing closes this one, so nothing closes the ones after it
+    i = e + close.length;
+    yield { index: at, end: i, open: s.slice(at, at + len), inner: s.slice(at + len, e), all: s.slice(at, i) };
+  }
+}
+export function cutPairs(s, open, close, put = '') {
+  let out = '', i = 0;
+  for (const p of pairs(s, open, close)) { out += s.slice(i, p.index) + put; i = p.end; }
+  return out + s.slice(i);
+}
+/** Without the zeros that fill up a fixed-size field. */
+export function trimZeros(s) {
+  let e = s.length;
+  while (e > 0 && s[e - 1] === '\0') e--;
+  return s.slice(0, e);
+}
+export const stripTags = (xml) => xmlDecode(xml.replace(/<[^<>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 
 /** Attribute value from a single tag's source text. */
 export function attr(tag, name) {
   const m = tag.match(new RegExp(`(?:^|[\\s<])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=\\s*"([^"]*)"`));
   return m ? xmlDecode(m[1]) : null;
 }
+/** A start tag. An attribute may hold a ">", so quotes count; nothing in a tag may hold a "<". */
+export const tagRe = (name, having = '') => new RegExp(`<${name}\\b${having && `(?=[^<]*\\s${having}=")`}[^<>"]*(?:"[^<"]*"[^<>"]*)*>`, 'g');
 /** Text content of the first <tag>...</tag>. */
 export function tagText(xml, tag) {
-  const m = xml.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`));
-  return m ? stripTags(m[1]) : '';
+  const m = pairs(xml, new RegExp(`<${tag}(?:\\s[^<>]*)?>`, 'g'), `</${tag}>`).next().value;
+  return m ? stripTags(m.inner) : '';
 }
 export const count = (s, re) => (s.match(re) || []).length;
 export const all = (s, re, g = 1) => [...s.matchAll(re)].map((m) => m[g]);

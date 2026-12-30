@@ -1,5 +1,5 @@
 // Photos and video: EXIF/GPS, XMP, IPTC, embedded thumbnails, data after the end of the image.
-import { u16, u32, latin1, utf8, utf16le, startsWith, clip, list, uniq, plural, count, all, xmlDecode, humanSize, finding as F } from '../util.js';
+import { pairs, tagText, trimZeros, u16, u32, latin1, utf8, utf16le, startsWith, clip, list, uniq, plural, count, all, xmlDecode, humanSize, finding as F } from '../util.js';
 import { inflate } from '../inflate.js';
 
 const FIX_META = 'Strip metadata before sharing: `exiftool -all= file` or `mat2 file`; on Windows: Properties → Details → "Remove Properties and Personal Information"; on a phone, share with location turned off.';
@@ -36,7 +36,7 @@ export function parseTiff(b, base) {
     if (!t) return undefined;
     const { type, cnt, vo } = t;
     const o = base + vo;
-    if (type === 2) return latin1(b, o, o + cnt).replace(/\0+$/, '').trim();
+    if (type === 2) return trimZeros(latin1(b, o, o + cnt)).trim();
     if (type === 1 || type === 7) return b.subarray(o, o + cnt);
     const out = [];
     for (let i = 0; i < cnt; i++) {
@@ -98,7 +98,7 @@ function exifFindings(t, out) {
   }
 }
 const str = (v) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e\u00a0-\uffff]/g, '').trim() : '');
-const xp = (v) => (v instanceof Uint8Array ? utf16le(v).replace(/\0+$/, '').trim() : '');
+const xp = (v) => (v instanceof Uint8Array ? trimZeros(utf16le(v)).trim() : '');
 
 // ---- XMP (shared with PDF) -------------------------------------------------------------
 export function xmpFindings(xmp, out, fix = FIX_META) {
@@ -106,8 +106,7 @@ export function xmpFindings(xmp, out, fix = FIX_META) {
   const get = (name) => {
     const a = xmp.match(new RegExp(`\\b${name}="([^"]*)"`));
     if (a) return xmlDecode(a[1]).trim();
-    const e = xmp.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`));
-    return e ? xmlDecode(e[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim() : '';
+    return tagText(xmp, name);
   };
   const faces = uniq(all(xmp, /\b(?:mwg-rs:Name|MPReg:PersonDisplayName|apple-fi:Name)="([^"]+)"/g)
     .concat(all(xmp, /<(?:mwg-rs:Name|MPReg:PersonDisplayName)>([^<]+)</g)).map(xmlDecode));
@@ -304,12 +303,12 @@ export function scanSvg(text, ctx) {
       `${list(paths.map((p) => clip(p, 90)), 3)} — editor bookkeeping that reveals folder names and usually your username.`,
       'Inkscape: File → Save As → "Plain SVG" or "Optimized SVG"; or run the file through svgo.'));
   }
-  const meta = text.match(/<metadata[\s\S]*?<\/metadata>/);
+  const meta = pairs(text, '<metadata', '</metadata>').next().value?.all;
   if (meta) {
-    const who = uniq(all(meta[0], /<dc:(?:creator|rights|publisher)>[\s\S]*?<dc:title>([^<]+)</g));
+    const who = uniq([...pairs(meta, /<dc:(?:creator|rights|publisher)>/g, '<dc:title>')].map((p) => { const e = meta.indexOf('<', p.end); return e < 0 ? '' : meta.slice(p.end, e); }));
     if (who.length) out.push(F('medium', 'svg.author', 'Author recorded in the SVG metadata', list(who), 'Save as "Plain SVG" or run svgo.'));
   }
-  const hiddenLayers = (text.match(/<g\b[^>]*>/g) || []).filter((g) => /groupmode="layer"/.test(g) && /display:\s*none/.test(g)).map((g) => (g.match(/inkscape:label="([^"]*)"/) || [])[1] || 'unnamed');
+  const hiddenLayers = (text.match(/<g\b[^<>]*>/g) || []).filter((g) => /groupmode="layer"/.test(g) && /display:\s*none/.test(g)).map((g) => (g.match(/inkscape:label="([^"]*)"/) || [])[1] || 'unnamed');
   if (hiddenLayers.length) {
     out.push(F('high', 'svg.hidden-layers', 'Hidden layers',
       `${plural(hiddenLayers.length, 'hidden layer')}: ${list(hiddenLayers.map((l) => `"${l}"`))}. They do not render but anyone can switch them back on.`,

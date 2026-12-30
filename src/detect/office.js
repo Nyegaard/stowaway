@@ -1,12 +1,12 @@
 // Word / Excel / PowerPoint (OOXML) and OpenDocument files.
-import { attr, tagText, count, all, clip, list, uniq, plural, stripTags, xmlDecode, utf16le, humanSize, finding as F } from '../util.js';
+import { attr, cutPairs, pairs, tagRe, tagText, count, all, clip, list, uniq, plural, stripTags, xmlDecode, utf16le, humanSize, finding as F } from '../util.js';
 
 const FIX_INSPECT =
   'Word/Excel/PowerPoint on Windows: File → Info → Check for Issues → Inspect Document → Remove All. ' +
   'On Mac: Tools → Protect Document → "Remove personal information from this file on save". Or export to PDF and re-run stowaway on the PDF.';
 
 const isLocalPath = (t) => /^(file:|[a-z]:[\\/]|\\\\|\/(Users|home|Volumes)\/)/i.test(t);
-const texts = (xml, tag) => all(xml, new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`, 'g')).map(xmlDecode);
+const texts = (xml, tag) => all(xml, new RegExp(`<${tag}(?:\\s[^<>]*)?>([^<]*)</${tag}>`, 'g')).map(xmlDecode);
 
 export async function scanOoxml(zip, ctx) {
   const out = [];
@@ -58,8 +58,8 @@ export async function scanOoxml(zip, ctx) {
   }
   const custom = await zip.text('docProps/custom.xml');
   if (custom) {
-    const props = [...custom.matchAll(/<property\b[^>]*\bname="([^"]*)"[^>]*>([\s\S]*?)<\/property>/g)]
-      .map((m) => `${xmlDecode(m[1])}=${clip(stripTags(m[2]), 50)}`);
+    const props = [...pairs(custom, tagRe('property', 'name'), '</property>')]
+      .map((p) => `${attr(p.open, 'name')}=${clip(stripTags(p.inner), 50)}`);
     if (props.length) {
       out.push(F('low', 'office.custom-properties', 'Custom document properties',
         `${plural(props.length, 'property', 'properties')}: ${list(props, 4)}. These often carry internal labels, tenant IDs or system names.`,
@@ -81,7 +81,7 @@ export async function scanOoxml(zip, ctx) {
   for (const n of names.filter((x) => x.endsWith('.rels'))) {
     const rels = await zip.text(n);
     if (!rels) continue;
-    for (const tag of rels.match(/<Relationship\b[^>]*>/g) || []) {
+    for (const tag of rels.match(tagRe('Relationship')) || []) {
       if (attr(tag, 'TargetMode') !== 'External') continue;
       const target = attr(tag, 'Target') || '';
       const type = (attr(tag, 'Type') || '').split('/').pop();
@@ -124,7 +124,7 @@ export async function scanOoxml(zip, ctx) {
     const x = await zip.text(n);
     if (!x) continue;
     bodies[n] = x;
-    cropped += count(x, /<a:srcRect\b[^>]*\b[ltrb]="-?[1-9]/g);
+    cropped += count(x, /<a:srcRect\b[^<>]*\b[ltrb]="-?[1-9]/g);
   }
   if (cropped) {
     out.push(F('medium', 'office.cropped-images', 'Cropped pictures still contain the cropped-away parts',
@@ -151,10 +151,10 @@ async function docx(zip, names, bodies, out) {
     del += count(x, /<w:del[ >]/g);
     moves += count(x, /<w:moveFrom[ >]/g);
     fmt += count(x, /<w:(?:rPrChange|pPrChange|sectPrChange|tblPrChange)[ >]/g);
-    authors.push(...all(x, /<w:(?:ins|del|moveFrom|moveTo|rPrChange|pPrChange)\b[^>]*\bw:author="([^"]*)"/g).map(xmlDecode));
+    authors.push(...all(x, /<w:(?:ins|del|moveFrom|moveTo|rPrChange|pPrChange)\b[^<>]*\bw:author="([^"]*)"/g).map(xmlDecode));
     deleted.push(...texts(x, 'w:delText'));
     if (x.includes('<w:vanish')) {
-      for (const run of x.match(/<w:r[ >][\s\S]*?<\/w:r>/g) || []) {
+      for (const { all: run } of pairs(x, /<w:r[ >]/g, '</w:r>')) {
         if (/<w:vanish(?:\s*\/>|\s+w:val="(?:1|true|on)")/.test(run)) hidden.push(texts(run, 'w:t').join(''));
       }
     }
@@ -180,7 +180,7 @@ async function docx(zip, names, bodies, out) {
 
   const comments = await zip.text('word/comments.xml');
   if (comments) {
-    const tags = comments.match(/<w:comment\b[^>]*>/g) || [];
+    const tags = comments.match(tagRe('w:comment')) || [];
     if (tags.length) {
       const who = tags.map((t) => attr(t, 'w:author'));
       const sample = texts(comments, 'w:t').join(' ');
@@ -191,8 +191,8 @@ async function docx(zip, names, bodies, out) {
   }
   const people = await zip.text('word/people.xml');
   if (people) {
-    const ids = all(people, /<w15:presenceInfo\b[^>]*\bw15:userId="([^"]*)"/g).map(xmlDecode);
-    const ppl = all(people, /<w15:person\b[^>]*\bw15:author="([^"]*)"/g).map(xmlDecode);
+    const ids = all(people, /<w15:presenceInfo\b[^<>]*\bw15:userId="([^"]*)"/g).map(xmlDecode);
+    const ppl = all(people, /<w15:person\b[^<>]*\bw15:author="([^"]*)"/g).map(xmlDecode);
     if (ppl.length) {
       out.push(F('medium', 'docx.people', 'List of everyone who commented or edited',
         `${list(ppl)}${ids.length ? ` · account IDs: ${list(ids.map((i) => clip(i, 60)), 3)}` : ''}.`, FIX_INSPECT, 'word/people.xml'));
@@ -201,7 +201,7 @@ async function docx(zip, names, bodies, out) {
   const settings = await zip.text('word/settings.xml');
   if (settings) {
     if (/<w:mailMerge\b/.test(settings)) {
-      const q = settings.match(/<w:query\b[^>]*\bw:val="([^"]*)"/);
+      const q = settings.match(/<w:query\b[^<>]*\bw:val="([^"]*)"/);
       out.push(F('medium', 'docx.mail-merge', 'Mail-merge connection to a data source',
         `The document remembers where its recipient list lives${q ? ` (query: "${clip(xmlDecode(q[1]), 100)}")` : ''}.`,
         'Mailings → Start Mail Merge → Normal Word Document, then save.', 'word/settings.xml'));
@@ -219,8 +219,8 @@ async function xlsx(zip, names, out) {
   const wb = (await zip.text('xl/workbook.xml')) || '';
   const rels = (await zip.text('xl/_rels/workbook.xml.rels')) || '';
   const target = {};
-  for (const t of rels.match(/<Relationship\b[^>]*>/g) || []) target[attr(t, 'Id')] = attr(t, 'Target');
-  const sheets = (wb.match(/<sheet\b[^>]*>/g) || []).map((t) => ({
+  for (const t of rels.match(tagRe('Relationship')) || []) target[attr(t, 'Id')] = attr(t, 'Target');
+  const sheets = (wb.match(tagRe('sheet')) || []).map((t) => ({
     name: attr(t, 'name'), state: attr(t, 'state') || 'visible', file: target[attr(t, 'r:id')],
   }));
   const hiddenSheets = sheets.filter((s) => s.state !== 'visible');
@@ -229,12 +229,12 @@ async function xlsx(zip, names, out) {
       `${plural(hiddenSheets.length, 'hidden sheet')}: ${list(hiddenSheets.map((s) => `"${s.name}"${s.state === 'veryHidden' ? ' (very hidden — not listed in the Unhide dialog)' : ''}`))}. Anyone can unhide them.`,
       'Right-click a sheet tab → Unhide, then delete what should not be shared. "Very hidden" sheets need the VBA editor or Inspect Document.'));
   }
-  const abs = wb.match(/<x15ac:absPath\b[^>]*\burl="([^"]*)"/);
+  const abs = wb.match(/<x15ac:absPath\b[^<>]*\burl="([^"]*)"/);
   if (abs) {
     out.push(F('medium', 'xlsx.saved-path', 'Folder the workbook was last saved in',
       `"${clip(xmlDecode(abs[1]), 120)}" — reveals your folder structure and often your username.`, FIX_INSPECT, 'xl/workbook.xml'));
   }
-  const hiddenNames = count(wb, /<definedName\b[^>]*\bhidden="(?:1|true)"/g);
+  const hiddenNames = count(wb, /<definedName\b[^<>]*\bhidden="(?:1|true)"/g);
   if (hiddenNames) out.push(F('low', 'xlsx.hidden-names', 'Hidden defined names', `${plural(hiddenNames, 'hidden named range')}.`, FIX_INSPECT));
 
   const rowsBySheet = [];
@@ -245,9 +245,9 @@ async function xlsx(zip, names, out) {
     if (!e || e.usize > 80 * 1024 * 1024) continue;
     const x = await zip.text(path);
     if (!x) continue;
-    const rows = count(x, /<row\b[^>]*\shidden="(?:1|true)"/g);
+    const rows = count(x, /<row\b[^<>]*\shidden="(?:1|true)"/g);
     let cols = 0;
-    for (const c of x.match(/<col\b[^>]*\shidden="(?:1|true)"[^>]*>/g) || []) {
+    for (const c of x.match(/<col\b[^<>]*\shidden="(?:1|true)"[^<>]*>/g) || []) {
       cols += Math.max(1, (parseInt(attr(c, 'max'), 10) || 0) - (parseInt(attr(c, 'min'), 10) || 0) + 1);
     }
     if (rows || cols) rowsBySheet.push(`"${s.name}": ${[rows && plural(rows, 'row'), cols && plural(cols, 'column')].filter(Boolean).join(', ')}`);
@@ -278,7 +278,7 @@ async function xlsx(zip, names, out) {
   const conn = await zip.text('xl/connections.xml');
   if (conn) {
     const strings = all(conn, /\bconnection="([^"]*)"/g).map(xmlDecode);
-    const urls = all(conn, /<webPr\b[^>]*\burl="([^"]*)"/g).concat(all(conn, /<textPr\b[^>]*\bsourceFile="([^"]*)"/g)).map(xmlDecode);
+    const urls = all(conn, /<webPr\b[^<>]*\burl="([^"]*)"/g).concat(all(conn, /<textPr\b[^<>]*\bsourceFile="([^"]*)"/g)).map(xmlDecode);
     const cmds = all(conn, /\bcommand="([^"]*)"/g).map(xmlDecode);
     const n = count(conn, /<connection\b/g);
     const hasPw = strings.some((s) => /\b(password|pwd)\s*=\s*[^;]+/i.test(s));
@@ -296,7 +296,7 @@ async function xlsx(zip, names, out) {
   }
   const persons = await zip.text('xl/persons/person.xml');
   if (persons) {
-    const ppl = (persons.match(/<person\b[^>]*>/g) || []).map((t) => [attr(t, 'displayName'), attr(t, 'userId')].filter(Boolean).join(' <') + (attr(t, 'userId') ? '>' : ''));
+    const ppl = (persons.match(tagRe('person')) || []).map((t) => [attr(t, 'displayName'), attr(t, 'userId')].filter(Boolean).join(' <') + (attr(t, 'userId') ? '>' : ''));
     if (ppl.length) out.push(F('medium', 'xlsx.persons', 'Names and account IDs of commenters', `${list(ppl.map((p) => clip(p, 70)), 4)}.`, FIX_INSPECT, 'xl/persons/person.xml'));
   }
   let nComments = 0;
@@ -343,7 +343,7 @@ async function pptx(zip, names, bodies, out) {
   for (const n of names.filter((x) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(x))) {
     let x = await zip.text(n);
     if (!x) continue;
-    x = x.replace(/<a:fld\b[\s\S]*?<\/a:fld>/g, '');
+    x = cutPairs(x, /<a:fld\b/g, '</a:fld>');
     const t = texts(x, 'a:t').join(' ').trim();
     if (t) notes.push(t);
   }
@@ -353,19 +353,19 @@ async function pptx(zip, names, bodies, out) {
       'File → Info → Inspect Document → Presentation Notes → Remove All. (Exporting to PDF drops them unless you choose "Notes pages".)'));
   }
   const slides = Object.entries(bodies).filter(([n]) => n.startsWith('ppt/slides/'));
-  const hidden = slides.filter(([, x]) => /<p:sld\b[^>]*\sshow="(?:0|false)"/.test(x)).length;
+  const hidden = slides.filter(([, x]) => /<p:sld\b[^<>]*\sshow="(?:0|false)"/.test(x)).length;
   if (hidden) {
     out.push(F('high', 'pptx.hidden-slides', 'Hidden slides',
       `${plural(hidden, 'hidden slide')} of ${slides.length}. They are skipped when presenting but are fully visible to anyone who opens the file.`,
       'Delete the hidden slides (they show greyed-out with a struck-through number in the slide list).'));
   }
   const pres = (await zip.text('ppt/presentation.xml')) || '';
-  const sz = pres.match(/<p:sldSz\b[^>]*>/);
+  const sz = pres.match(/<p:sldSz\b[^<>]*>/);
   if (sz) {
     const W = parseInt(attr(sz[0], 'cx'), 10), H = parseInt(attr(sz[0], 'cy'), 10);
     let off = 0;
     for (const [, x] of slides) {
-      const flat = x.replace(/<p:grpSp>[\s\S]*?<\/p:grpSp>/g, '');
+      const flat = cutPairs(x, '<p:grpSp>', '</p:grpSp>');
       for (const m of flat.matchAll(/<a:off x="(-?\d+)" y="(-?\d+)"\s*\/>\s*<a:ext cx="(\d+)" cy="(\d+)"\s*\/>/g)) {
         const [x0, y0, w, h] = m.slice(1).map(Number);
         if (w > 0 && h > 0 && (x0 >= W || y0 >= H || x0 + w <= 0 || y0 + h <= 0)) off++;
@@ -383,7 +383,7 @@ async function pptx(zip, names, bodies, out) {
     if (x) nComments += count(x, /<(?:p:cm|p188:cm)\b/g);
   }
   const authorsXml = ((await zip.text('ppt/commentAuthors.xml')) || '') + ((await zip.text('ppt/authors.xml')) || '');
-  const who = all(authorsXml, /<(?:p:cmAuthor|p188:author)\b[^>]*\bname="([^"]*)"/g).map(xmlDecode);
+  const who = all(authorsXml, /<(?:p:cmAuthor|p188:author)\b[^<>]*\bname="([^"]*)"/g).map(xmlDecode);
   if (nComments || who.length) {
     out.push(F(nComments ? 'high' : 'medium', 'pptx.comments', nComments ? 'Comments are still in the presentation' : 'Names of past commenters',
       `${nComments ? plural(nComments, 'comment') : 'No comments left, but the author list remains'}${who.length ? ` · ${list(who)}` : ''}.`,
@@ -404,7 +404,7 @@ export async function scanOdf(zip, ctx) {
     if (dur) bits.push(`editing time ${dur}`);
     if (cyc) bits.push(`saved ${cyc} times`);
     if (gen) bits.push(`made with ${clip(gen, 60)}`);
-    const ud = all(meta, /<meta:user-defined\b[^>]*meta:name="([^"]*)"/g);
+    const ud = all(meta, /<meta:user-defined\b[^<>]*meta:name="([^"]*)"/g);
     if (ud.length) bits.push(`custom properties: ${list(ud)}`);
     if (bits.length) out.push(F('low', 'office.app', 'Editing time and software details', bits.join(' · '), FIX, 'meta.xml'));
   }
@@ -412,25 +412,26 @@ export async function scanOdf(zip, ctx) {
   if (content) {
     const regions = count(content, /<text:changed-region\b/g);
     if (regions) {
-      const delText = (content.match(/<text:deletion>[\s\S]*?<\/text:deletion>/g) || [])
-        .map((d) => stripTags(d.replace(/<office:change-info>[\s\S]*?<\/office:change-info>/g, ''))).join(' ');
-      const who = texts(content.match(/<text:tracked-changes[\s\S]*?<\/text:tracked-changes>/)?.[0] || '', 'dc:creator');
+      const delText = [...pairs(content, '<text:deletion>', '</text:deletion>')]
+        .map((d) => stripTags(cutPairs(d.all, '<office:change-info>', '</office:change-info>'))).join(' ');
+      const who = texts(pairs(content, '<text:tracked-changes', '</text:tracked-changes>').next().value?.all || '', 'dc:creator');
       out.push(F('high', 'odf.tracked-changes', 'Tracked changes are still in the document',
         `${plural(regions, 'tracked change')}${who.length ? ` by ${list(who)}` : ''}${delText.trim() ? `. Deleted text: "${clip(delText, 160)}"` : ''}.`,
         'Edit → Track Changes → Accept All (or Reject All), then save.'));
     }
-    const ann = content.match(/<office:annotation\b[\s\S]*?<\/office:annotation>/g) || [];
+    const ann = [...pairs(content, /<office:annotation\b/g, '</office:annotation>')].map((p) => p.all);
     if (ann.length) {
       out.push(F('high', 'odf.comments', 'Comments are still in the document',
-        `${plural(ann.length, 'comment')} by ${list(ann.map((a) => tagText(a, 'dc:creator'))) || 'unknown'}: "${clip(stripTags(ann[0].replace(/<dc:(creator|date)>[\s\S]*?<\/dc:\1>/g, '')), 140)}".`,
+        `${plural(ann.length, 'comment')} by ${list(ann.map((a) => tagText(a, 'dc:creator'))) || 'unknown'}: "${clip(stripTags(['dc:creator', 'dc:date'].reduce((a, t) => cutPairs(a, `<${t}>`, `</${t}>`), ann[0])), 140)}".`,
         'Right-click a comment → Delete All Comments, then save.'));
     }
     const hiddenSecs = count(content, /\btext:display="none"/g);
     if (hiddenSecs) out.push(F('high', 'odf.hidden-text', 'Hidden sections or paragraphs', `${plural(hiddenSecs, 'hidden block')} of text.`, 'View → Field Hidden Paragraphs / Format → Sections to reveal, then delete.'));
     const styles = (await zip.text('styles.xml')) || '';
-    const hiddenStyles = all(content + styles, /<style:style\b[^>]*style:name="([^"]*)"[^>]*style:family="table"[^>]*>\s*<style:table-properties\b[^>]*table:display="false"/g);
+    const hiddenStyles = [...(content + styles).matchAll(/(<style:style\b[^<>]*>)\s*<style:table-properties\b([^<>]*)/g)]
+      .filter((m) => attr(m[1], 'style:family') === 'table' && attr(m[2], 'table:display') === 'false').map((m) => attr(m[1], 'style:name'));
     if (hiddenStyles.length) {
-      const hiddenTables = (content.match(/<table:table\b[^>]*>/g) || []).filter((t) => hiddenStyles.includes(attr(t, 'table:style-name'))).map((t) => attr(t, 'table:name'));
+      const hiddenTables = (content.match(tagRe('table:table')) || []).filter((t) => hiddenStyles.includes(attr(t, 'table:style-name'))).map((t) => attr(t, 'table:name'));
       if (hiddenTables.length) out.push(F('high', 'ods.hidden-sheets', 'Hidden sheets', `${list(hiddenTables.map((n) => `"${n}"`))}. Anyone can unhide them.`, 'Sheet → Show Sheet, then delete what should not be shared.'));
     }
   }
